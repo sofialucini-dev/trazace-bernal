@@ -765,8 +765,27 @@ function Recepcion({ db, setDB, usuario, toast, agregarEvento, servicios=[], equ
     toast("✅ Tu firma guardada");
   }
 
+  // Polling: consultar Supabase cada 4 segundos si hay etiqueta abierta esperando firma
+  useEffect(() => {
+    if (!etiqueta) return;
+    const intervalo = setInterval(async () => {
+      const data = await SB.getLote(etiqueta.id);
+      if (!data) return;
+      const norm = {
+        ...data, set: data.set_nombre||data.set||"",
+        etapas: data.etapas||{},
+        firma_ce: data.firma_ce||null,
+        firma_externa: data.firma_externa||null,
+        firma_externa_entrega: data.firma_externa_entrega||null,
+      };
+      // Actualizar en db global
+      setDB(d => ({ ...d, lotes: d.lotes.map(l => l.id===etiqueta.id ? { ...l, ...norm } : l) }));
+    }, 4000);
+    return () => clearInterval(intervalo);
+  }, [etiqueta]);
+
   function verLoteActualizado() {
-    return db.lotes.find(l => l.id === (etiqueta && etiqueta.id));
+    return db.lotes.find(l => l.id === (etiqueta && etiqueta.id)) || etiqueta;
   }
 
   const hoyLotes = db.lotes.filter(l => l.fecha === hoy());
@@ -1097,6 +1116,19 @@ function Liberacion({ db, setDB, usuario, toast, agregarEvento, sbActualizarLote
 // ══════════════════════════════════════════════
 function Entrega({ db, setDB, usuario, toast, agregarEvento, servicios=[], sbActualizarLote=async()=>{} }) {
   const [f, setF] = useState({ lote:"", servicio:"", recibe:"", hora:ahora(), integridad:"ok", obs:"" });
+
+  // Polling: actualizar firma externa de entrega desde Supabase cada 4 segundos
+  useEffect(() => {
+    if (!f.lote) return;
+    const intervalo = setInterval(async () => {
+      const data = await SB.getLote(f.lote);
+      if (!data) return;
+      const norm = { ...data, set: data.set_nombre||data.set||"", etapas:data.etapas||{},
+        firma_externa_entrega: data.firma_externa_entrega||null };
+      setDB(d => ({ ...d, lotes: d.lotes.map(l => l.id===f.lote ? { ...l, ...norm } : l) }));
+    }, 4000);
+    return () => clearInterval(intervalo);
+  }, [f.lote]);
 
   function guardar() {
     if (!f.lote || !f.servicio) { toast("⚠️ Seleccioná lote y servicio"); return; }
