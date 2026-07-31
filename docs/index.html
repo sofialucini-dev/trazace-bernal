@@ -6,7 +6,7 @@
 <title>Trazabilidad CE · Sanatorio Bernal</title>
 
 <!-- Supabase -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.7/dist/umd/supabase.js"></script>
 <!-- QR Code + Firma digital + PDF -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -721,12 +721,27 @@ function Recepcion({ db, setDB, usuario, toast, agregarEvento, servicios=[], equ
   const padRef = React.useRef(null);
 
   useEffect(() => {
-    if (etiqueta && canvasRef.current && !padRef.current) {
+    if (!etiqueta || !canvasRef.current) return;
+    function resizeCanvasCE() {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ratio = Math.max(window.devicePixelRatio || 1, 1);
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * ratio;
+      canvas.height = rect.height * ratio;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(ratio, ratio);
+      if (padRef.current) padRef.current.clear();
+    }
+    if (!padRef.current) {
       padRef.current = new SignaturePad(canvasRef.current, {
         backgroundColor:"rgb(255,255,255)", penColor:"#00695C", minWidth:1.5, maxWidth:3
       });
     }
-  }, [etiqueta]);
+    resizeCanvasCE();
+    window.addEventListener("resize", resizeCanvasCE);
+    return () => window.removeEventListener("resize", resizeCanvasCE);
+  }, [etiqueta, canvasRef.current]);
 
   function guardar() {
     if (!f.servicio || !f.set) { toast("⚠️ Completá servicio y set"); return; }
@@ -778,8 +793,8 @@ function Recepcion({ db, setDB, usuario, toast, agregarEvento, servicios=[], equ
             ) : (
               <>
                 <div style={{ border:"2px solid " + C.acento, borderRadius:8, background:"#fff", position:"relative" }}>
-                  <canvas ref={canvasRef} width={400} height={100}
-                    style={{ width:"100%", height:100, borderRadius:8, touchAction:"none", display:"block" }} />
+                  <canvas ref={canvasRef}
+                    style={{ width:"100%", height:110, borderRadius:8, touchAction:"none", display:"block" }} />
                 </div>
                 <div style={{ display:"flex", gap:8, marginTop:6 }}>
                   <button onClick={() => padRef.current && padRef.current.clear()}
@@ -1758,12 +1773,33 @@ function PaginaFirmaExterna({ loteId, tipo, db, setDB }) {
       setCargandoLote(false);
     }
     if (!lote) cargarLote();
-    if (canvasRef.current && !padRef.current) {
+  }, []);
+
+  useEffect(() => {
+    if (!canvasRef.current) return;
+    function resizeCanvas() {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ratio = Math.max(window.devicePixelRatio || 1, 1);
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0) return;
+      canvas.width = rect.width * ratio;
+      canvas.height = rect.height * ratio;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(ratio, ratio);
+      ctx.fillStyle = "rgb(255,255,255)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (padRef.current) padRef.current.clear();
+    }
+    if (!padRef.current) {
       padRef.current = new SignaturePad(canvasRef.current, {
         backgroundColor:"rgb(255,255,255)", penColor:"#00695C", minWidth:1.5, maxWidth:3
       });
     }
-  }, []);
+    setTimeout(resizeCanvas, 100);
+    window.addEventListener("resize", resizeCanvas);
+    return () => window.removeEventListener("resize", resizeCanvas);
+  }, [canvasRef.current, lote]);
 
   if (cargandoLote) return <div style={{padding:40,textAlign:"center",fontFamily:"Arial,sans-serif",color:"#00695C"}}>Cargando...</div>;
   if (!lote) return (
@@ -1830,8 +1866,8 @@ function PaginaFirmaExterna({ loteId, tipo, db, setDB }) {
           <button onClick={limpiar} style={{ background:"none", border:"1px solid #ccc", borderRadius:5, padding:"3px 10px", fontSize:11, cursor:"pointer", color:"#546E7A" }}>Limpiar</button>
         </div>
         <div style={{ border:"2px solid #00695C", borderRadius:8, background:"#fff" }}>
-          <canvas ref={canvasRef} width={440} height={150}
-            style={{ width:"100%", height:150, borderRadius:8, touchAction:"none", display:"block" }} />
+          <canvas ref={canvasRef}
+            style={{ width:"100%", height:160, borderRadius:8, touchAction:"none", display:"block" }} />
         </div>
         <div style={{ fontSize:11, color:"#999", marginTop:3 }}>Firmá con el dedo en el recuadro</div>
       </div>
