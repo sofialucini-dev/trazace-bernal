@@ -756,12 +756,13 @@ function Recepcion({ db, setDB, usuario, toast, agregarEvento, servicios=[], equ
     setF({ fecha:hoy(), hora:ahora(), servicio:"", set:"", cantidad:1, estado:"bueno", obs:"" });
   }
 
-  function guardarFirmaCE() {
+  async function guardarFirmaCE() {
     if (!padRef.current || padRef.current.isEmpty()) { toast("⚠️ Firmá antes de confirmar"); return; }
     const img = padRef.current.toDataURL();
     const firma_ce = { nombre:usuario.nombre, img, fecha:new Date().toLocaleDateString("es-AR") + " " + new Date().toLocaleTimeString("es-AR") };
     setDB(d => ({ ...d, lotes: d.lotes.map(l => l.id===etiqueta.id ? { ...l, firma_ce } : l) }));
     setEtiqueta(prev => ({ ...prev, firma_ce }));
+    await SB.updateLote(etiqueta.id, { firma_ce });
     toast("✅ Tu firma guardada");
   }
 
@@ -774,12 +775,18 @@ function Recepcion({ db, setDB, usuario, toast, agregarEvento, servicios=[], equ
       const norm = {
         ...data, set: data.set_nombre||data.set||"",
         etapas: data.etapas||{},
-        firma_ce: data.firma_ce||null,
         firma_externa: data.firma_externa||null,
         firma_externa_entrega: data.firma_externa_entrega||null,
       };
-      // Actualizar en db global
-      setDB(d => ({ ...d, lotes: d.lotes.map(l => l.id===etiqueta.id ? { ...l, ...norm } : l) }));
+      // Solo actualizar firma_ce si viene de Supabase (no pisar la local si aún no se sincronizó)
+      if (data.firma_ce) norm.firma_ce = data.firma_ce;
+      // Actualizar en db global preservando firma_ce local si Supabase aún no la tiene
+      setDB(d => ({ ...d, lotes: d.lotes.map(l => {
+        if (l.id !== etiqueta.id) return l;
+        return { ...l, ...norm, firma_ce: norm.firma_ce || l.firma_ce };
+      }) }));
+      // Actualizar etiqueta local también preservando firma_ce
+      setEtiqueta(prev => prev ? { ...prev, ...norm, firma_ce: norm.firma_ce || prev.firma_ce } : prev);
     }, 4000);
     return () => clearInterval(intervalo);
   }, [etiqueta]);
