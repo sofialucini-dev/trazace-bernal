@@ -1,0 +1,1259 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trazabilidad CE · Sanatorio Bernal</title>
+
+<!-- React + Babel desde CDN -->
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: "Segoe UI", Arial, sans-serif; background: #F0F4F8; }
+
+/* ── IMPRESIÓN ── */
+@media print {
+  #traza-app { display: none !important; }
+  #traza-print-area { display: block !important; }
+}
+#traza-print-area { display: none; }
+</style>
+</head>
+<body>
+
+<div id="traza-app"></div>
+<div id="traza-print-area"></div>
+
+<script type="text/babel">
+const { useState, useEffect } = React;
+
+
+// ══════════════════════════════════════════════
+// CONFIGURACIÓN EDITABLE — modificá estas listas
+// para adaptarlas a tu institución
+// ══════════════════════════════════════════════
+
+
+// ── PALETA ──
+const C = {
+  azul: "#00695C", azulMedio: "#00897B", azulClaro: "#4DB6AC",
+  acento: "#26A69A", fondo: "#F0F4F8", blanco: "#FFFFFF",
+  grisClaro: "#E8EDF2", grisMedio: "#B0BEC5", grisTexto: "#546E7A",
+  texto: "#1C2B36", rojo: "#E53935", amarillo: "#F59E0B", verde: "#10B981",
+};
+
+// ── DB INICIAL ──
+// ── DATOS POR DEFECTO ──
+const SERVICIOS_DEFAULT = ["Quirófano 1","Quirófano 2","Quirófano 3","Sala de partos","Cirugía ambulatoria","UTI","UCO","Clínica médica","Guardia","Neonatología","Endoscopía","Otro"];
+const EQUIPOS_DEFAULT = ["Autoclave 1 (vapor)","Autoclave 2 (vapor)","Estufa 1 (calor seco)","Estufa 2 (calor seco)"];
+
+// ── CARGA DESDE LOCALSTORAGE (persiste entre sesiones) ──
+function cargarDB() {
+  try {
+    const saved = localStorage.getItem("trazace_db");
+    if (saved) return JSON.parse(saved);
+  } catch(e) {}
+  return {
+    usuarios: [
+      { id: "u001", nombre: "Administrador", pass: "admin2025", rol: "admin", activo: true },
+      { id: "u002", nombre: "María González", pass: "ce2025", rol: "jefa", activo: true },
+      { id: "u003", nombre: "Laura Pérez", pass: "ce2025", rol: "operaria", activo: true },
+    ],
+    sets: [
+      { id: "SET-001", nombre: "Set de laparoscopía básica", categoria: "Cirugía laparoscópica", metodo: "Vapor", activo: true, fotos:[], contenido:[] },
+      { id: "SET-002", nombre: "Set de parto", categoria: "Obstetricia y ginecología", metodo: "Vapor", activo: true, fotos:[], contenido:[] },
+      { id: "SET-003", nombre: "Set de sutura", categoria: "Cirugía general", metodo: "Vapor", activo: true, fotos:[], contenido:[] },
+      { id: "SET-004", nombre: "Set de cesárea", categoria: "Obstetricia y ginecología", metodo: "Vapor", activo: true, fotos:[], contenido:[] },
+      { id: "SET-005", nombre: "Instrumental de guardia", categoria: "Cirugía general", metodo: "Calor seco", activo: true, fotos:[], contenido:[] },
+    ],
+    lotes: [], eventos: [], cargas: [], eoRegistros: [],
+    config: {
+      servicios: [...SERVICIOS_DEFAULT],
+      equipos: [...EQUIPOS_DEFAULT],
+      institucion: "Sanatorio Bernal",
+    }
+  };
+}
+
+function guardarDB(db) {
+  try { localStorage.setItem("trazace_db", JSON.stringify(db)); } catch(e) {}
+}
+
+const DB_INIT = cargarDB();
+
+function hoy() { return new Date().toISOString().split("T")[0]; }
+function ahora() { return new Date().toTimeString().slice(0,5); }
+function genID(prefix, arr) {
+  const fecha = new Date().toISOString().slice(0,10).replace(/-/g,"");
+  const n = String(arr.filter(l => l.id && l.id.startsWith(prefix+"-"+fecha)).length + 1).padStart(3,"0");
+  return `${prefix}-${fecha}-${n}`;
+}
+
+// ── ESTILOS INLINE BASE ──
+const s = {
+  page: { background: C.fondo, minHeight: "100vh", fontFamily: "'Segoe UI', Arial, sans-serif", fontSize: 14, color: C.texto },
+  card: { background: C.blanco, borderRadius: 10, boxShadow: "0 2px 10px rgba(27,58,92,0.10)", padding: 16, marginBottom: 14 },
+  label: { fontSize: 11, fontWeight: 700, color: C.grisTexto, textTransform: "uppercase", letterSpacing: 0.4, display: "block", marginBottom: 4 },
+  input: { width: "100%", padding: "9px 11px", border: `1.5px solid ${C.grisClaro}`, borderRadius: 7, fontSize: 14, fontFamily: "inherit", color: C.texto, background: C.fondo, outline: "none", boxSizing: "border-box" },
+  btnPrimario: { background: `linear-gradient(135deg, ${C.azul}, ${C.azulMedio})`, color: "#fff", border: "none", borderRadius: 8, padding: "11px 18px", fontSize: 14, fontWeight: 700, cursor: "pointer", width: "100%", marginTop: 10 },
+  btnAcento: { background: C.acento, color: "#fff", border: "none", borderRadius: 8, padding: "11px 18px", fontSize: 14, fontWeight: 700, cursor: "pointer", width: "100%", marginTop: 10 },
+  btnOutline: { background: "transparent", color: C.azul, border: `1.5px solid ${C.azulClaro}`, borderRadius: 8, padding: "9px 16px", fontSize: 13, fontWeight: 600, cursor: "pointer" },
+  campo: { marginBottom: 12 },
+};
+
+// ── COMPONENTES PEQUEÑOS ──
+function Campo({ label, children }) {
+  return <div style={s.campo}><label style={s.label}>{label}</label>{children}</div>;
+}
+
+function Input({ ...props }) {
+  return <input style={s.input} {...props} />;
+}
+
+function Select({ options, ...props }) {
+  return (
+    <select style={s.input} {...props}>
+      {options.map(o => typeof o === "string"
+        ? <option key={o} value={o}>{o}</option>
+        : <option key={o.value} value={o.value}>{o.label}</option>
+      )}
+    </select>
+  );
+}
+
+function Textarea({ ...props }) {
+  return <textarea style={{ ...s.input, minHeight: 64, resize: "vertical" }} {...props} />;
+}
+
+function Badge({ color, children }) {
+  const colores = {
+    verde: { bg: "#D1FAE5", text: "#065F46" },
+    azul: { bg: "#DBEAFE", text: "#1E40AF" },
+    amarillo: { bg: "#FEF3C7", text: "#92400E" },
+    rojo: { bg: "#FEE2E2", text: "#991B1B" },
+    gris: { bg: "#F1F5F9", text: "#475569" },
+    teal: { bg: "#CCFBF1", text: "#115E59" },
+  };
+  const c = colores[color] || colores.gris;
+  return (
+    <span style={{ display:"inline-block", padding:"2px 9px", borderRadius:20, fontSize:11, fontWeight:700, background:c.bg, color:c.text, textTransform:"uppercase", letterSpacing:0.3 }}>
+      {children}
+    </span>
+  );
+}
+
+function Alerta({ tipo, children }) {
+  const colores = {
+    info: { bg:"#EFF6FF", text:"#1D4ED8", border:"#3B82F6" },
+    ok: { bg:"#F0FDF4", text:"#166534", border:C.verde },
+    warn: { bg:"#FFFBEB", text:"#92400E", border:C.amarillo },
+  };
+  const c = colores[tipo] || colores.info;
+  return (
+    <div style={{ background:c.bg, color:c.text, borderLeft:`3px solid ${c.border}`, padding:"10px 14px", borderRadius:7, fontSize:13, marginBottom:12 }}>
+      {children}
+    </div>
+  );
+}
+
+function Toast({ msg, visible }) {
+  if (!visible) return null;
+  return (
+    <div style={{ position:"fixed", bottom:20, left:"50%", transform:"translateX(-50%)", background:C.azul, color:"#fff", padding:"13px 22px", borderRadius:10, boxShadow:"0 6px 20px rgba(0,0,0,0.22)", fontSize:14, fontWeight:500, zIndex:9999, borderLeft:`4px solid ${C.acento}`, maxWidth:"90vw", textAlign:"center" }}>
+      {msg}
+    </div>
+  );
+}
+
+function SeccionTitulo({ children }) {
+  return <div style={{ fontSize:10, fontWeight:700, color:C.grisMedio, letterSpacing:1, textTransform:"uppercase", padding:"14px 16px 4px" }}>{children}</div>;
+}
+
+// ── APP PRINCIPAL ──
+function TrazaCE() {
+  const [db, setDB] = useState(DB_INIT);
+  const [usuario, setUsuario] = useState(null);
+  const [pagina, setPagina] = useState("dashboard");
+  const [navAbierto, setNavAbierto] = useState(false);
+  const [toast, setToast] = useState({ msg:"", visible:false });
+  const [loginUser, setLoginUser] = useState("");
+  const [loginPass, setLoginPass] = useState("");
+  const [loginError, setLoginError] = useState(false);
+
+  function mostrarToast(msg) {
+    setToast({ msg, visible:true });
+    setTimeout(() => setToast(t => ({ ...t, visible:false })), 3000);
+  }
+
+  function irA(sec) { setPagina(sec); setNavAbierto(false); }
+
+  function login() {
+    const u = db.usuarios.find(u => u.id === loginUser && u.pass === loginPass && u.activo);
+    if (!u) { setLoginError(true); return; }
+    setLoginError(false);
+    setUsuario(u);
+    agregarEvento({ lote:"sistema", accion:"Login", detalle:`${u.nombre} ingresó`, fecha:hoy(), hora:ahora(), operaria:u.nombre });
+  }
+
+  // Guardar en localStorage cada vez que cambia la DB
+  useEffect(() => { guardarDB(db); }, [db]);
+
+  function agregarEvento(ev) {
+    setDB(d => ({ ...d, eventos: [...d.eventos, ev] }));
+  }
+
+  const SERVICIOS = db.config?.servicios || SERVICIOS_DEFAULT;
+  const EQUIPOS = db.config?.equipos || EQUIPOS_DEFAULT;
+
+  // ── LOGIN ──
+  if (!usuario) {
+    return (
+      <div style={{ ...s.page, display:"flex", alignItems:"center", justifyContent:"center", background:`linear-gradient(135deg, ${C.azul} 0%, ${C.azulMedio} 60%, ${C.acento} 100%)` }}>
+        <div style={{ background:C.blanco, borderRadius:16, padding:"40px 32px 32px", width:"100%", maxWidth:340, boxShadow:"0 20px 60px rgba(0,0,0,0.25)", textAlign:"center" }}>
+          <div style={{ margin:"0 auto 16px", textAlign:"center" }}>
+      <img src="data:image/jpeg;base64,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Nttvu35cq293vMWHp8cN1+oUIJVKFijHbna7P49/qB0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH//Z" alt="Sanatorio Bernal" style={{ width:120, height:"auto", objectFit:"contain" }} />
+    </div>
+          <div style={{ fontSize:12, color:C.grisTexto, letterSpacing:0.5, textTransform:"uppercase", marginBottom:28 }}>Central de Esterilización · Sanatorio Bernal</div>
+          {loginError && <div style={{ background:"#FFEBEE", color:C.rojo, padding:"9px 13px", borderRadius:7, fontSize:13, marginBottom:12 }}>Usuario o contraseña incorrectos.</div>}
+          <select style={{ ...s.input, marginBottom:12 }} value={loginUser} onChange={e => setLoginUser(e.target.value)}>
+            <option value="">Seleccionar usuario...</option>
+            {db.usuarios.filter(u => u.activo).map(u => <option key={u.id} value={u.id}>{u.nombre}</option>)}
+          </select>
+          <input style={{ ...s.input, marginBottom:12 }} type="password" placeholder="Contraseña" value={loginPass} onChange={e => setLoginPass(e.target.value)} onKeyDown={e => e.key==="Enter" && login()} />
+          <button style={s.btnPrimario} onClick={login}>Ingresar</button>
+          <div style={{ fontSize:11, color:C.grisMedio, marginTop:16 }}>Admin: admin2025 · Operaria: ce2025</div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── LAYOUT PRINCIPAL ──
+  const esAdmin = usuario.rol === "admin" || usuario.rol === "jefa";
+
+  const navItems = [
+    { sec:"dashboard", icon:"📊", label:"Dashboard", grupo:"Principal" },
+    { sec:"recepcion", icon:"📥", label:"Recepción", grupo:"Ciclo" },
+    { sec:"lavado", icon:"🚿", label:"Lavado", grupo:"Ciclo" },
+    { sec:"empaque", icon:"📦", label:"Empaque", grupo:"Ciclo" },
+    { sec:"esterilizacion", icon:"♨️", label:"Esterilización", grupo:"Ciclo" },
+    { sec:"liberacion", icon:"✅", label:"Liberación", grupo:"Ciclo" },
+    { sec:"entrega", icon:"🚚", label:"Entrega", grupo:"Ciclo" },
+    { sec:"eo", icon:"📫", label:"Recep. EO (ya estéril)", grupo:"Externo" },
+    { sec:"trazabilidad", icon:"🔍", label:"Buscar historial", grupo:"Trazabilidad" },
+    { sec:"cargas", icon:"🗂", label:"Cargas de autoclave", grupo:"Trazabilidad" },
+    ...(esAdmin ? [{ sec:"admin", icon:"⚙️", label:"Usuarios y sets", grupo:"Admin" }] : []),
+  ];
+
+  const grupos = [...new Set(navItems.map(n => n.grupo))];
+
+  return (
+    <div style={{ ...s.page, position:"relative" }}>
+
+      {/* TOPBAR */}
+      <div style={{ background:C.azul, color:"#fff", display:"flex", alignItems:"center", padding:"0 14px", height:52, position:"sticky", top:0, zIndex:100, boxShadow:"0 2px 8px rgba(0,0,0,0.2)" }}>
+        <button onClick={() => setNavAbierto(v => !v)} style={{ background:"none", border:"none", color:"#fff", fontSize:24, cursor:"pointer", marginRight:10, lineHeight:1, padding:"4px 6px" }}>☰</button>
+        <img src="data:image/jpeg;base64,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Nttvu35cq293vMWHp8cN1+oUIJVKFijHbna7P49/qB0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH//Z" alt="Sanatorio Bernal" style={{ height:32, width:"auto", objectFit:"contain", filter:"brightness(0) invert(1)", marginRight:8 }} />
+        <span style={{ fontSize:10, color:C.grisMedio, letterSpacing:0.5, textTransform:"uppercase", flex:1 }}>CE</span>
+        <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+          <div style={{ width:30, height:30, background:C.acento, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontWeight:700, fontSize:13 }}>
+            {usuario.nombre.charAt(0)}
+          </div>
+          <span style={{ fontSize:12, color:"#B0C4D8" }}>{usuario.nombre.split(" ")[0]}</span>
+          <button onClick={() => setUsuario(null)} style={{ background:"rgba(255,255,255,0.12)", border:"1px solid rgba(255,255,255,0.2)", borderRadius:6, color:"#fff", fontSize:11, padding:"4px 10px", cursor:"pointer" }}>Salir</button>
+        </div>
+      </div>
+
+      {/* NAV OVERLAY */}
+      {navAbierto && <div onClick={() => setNavAbierto(false)} style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.45)", zIndex:150 }} />}
+
+      {/* NAV LATERAL */}
+      <div style={{ position:"fixed", top:0, left: navAbierto ? 0 : -260, width:240, height:"100vh", background:C.blanco, zIndex:200, boxShadow:"4px 0 16px rgba(0,0,0,0.18)", transition:"left 0.22s ease", overflowY:"auto", paddingTop:60 }}>
+        {grupos.map(grupo => (
+          <div key={grupo}>
+            <SeccionTitulo>{grupo}</SeccionTitulo>
+            {navItems.filter(n => n.grupo === grupo).map(n => (
+              <div key={n.sec} onClick={() => irA(n.sec)} style={{ display:"flex", alignItems:"center", gap:10, padding:"10px 18px", cursor:"pointer", fontSize:13.5, color: pagina===n.sec ? C.azul : C.grisTexto, background: pagina===n.sec ? "#EBF4FF" : "transparent", borderLeft: pagina===n.sec ? `3px solid ${C.acento}` : "3px solid transparent", fontWeight: pagina===n.sec ? 700 : 400 }}>
+                <span style={{ fontSize:16, width:20, textAlign:"center" }}>{n.icon}</span>
+                {n.label}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+
+      {/* CONTENIDO */}
+      <div style={{ padding:16, maxWidth:700, margin:"0 auto" }}>
+        {pagina === "dashboard" && <Dashboard db={db} />}
+        {pagina === "recepcion" && <Recepcion db={db} setDB={setDB} usuario={usuario} toast={mostrarToast} agregarEvento={agregarEvento} servicios={SERVICIOS} equipos={EQUIPOS} />}
+        {pagina === "lavado" && <EtapaSimple titulo="Lavado y descontaminación" icono="🚿" etapa="lavado" db={db} setDB={setDB} usuario={usuario} toast={mostrarToast} agregarEvento={agregarEvento} />}
+        {pagina === "empaque" && <Empaque db={db} setDB={setDB} usuario={usuario} toast={mostrarToast} agregarEvento={agregarEvento} />}
+        {pagina === "esterilizacion" && <Esterilizacion db={db} setDB={setDB} usuario={usuario} toast={mostrarToast} agregarEvento={agregarEvento} equipos={EQUIPOS} />}
+        {pagina === "liberacion" && <Liberacion db={db} setDB={setDB} usuario={usuario} toast={mostrarToast} agregarEvento={agregarEvento} />}
+        {pagina === "entrega" && <Entrega db={db} setDB={setDB} usuario={usuario} toast={mostrarToast} agregarEvento={agregarEvento} servicios={SERVICIOS} />}
+        {pagina === "eo" && <RecepcionEO db={db} setDB={setDB} usuario={usuario} toast={mostrarToast} agregarEvento={agregarEvento} servicios={SERVICIOS} />}
+        {pagina === "trazabilidad" && <Trazabilidad db={db} />}
+        {pagina === "cargas" && <HistorialCargas db={db} />}
+        {pagina === "admin" && <Admin db={db} setDB={setDB} usuario={usuario} toast={mostrarToast} serviciosDefault={SERVICIOS_DEFAULT} equiposDefault={EQUIPOS_DEFAULT} />}
+      </div>
+
+      <Toast msg={toast.msg} visible={toast.visible} />
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// DASHBOARD
+// ══════════════════════════════════════════════
+function Dashboard({ db }) {
+  const h = hoy();
+  const recibidos = db.lotes.filter(l => l.fecha === h).length;
+  const enProceso = db.lotes.filter(l => !l.etapas?.liberacion).length;
+  const listos = db.lotes.filter(l => l.etapas?.liberacion && !l.etapas?.entrega).length;
+  const entregados = db.lotes.filter(l => l.etapas?.entrega).length;
+
+  const kpis = [
+    { label:"Recibidos hoy", val:recibidos, color:C.acento },
+    { label:"En proceso", val:enProceso, color:C.amarillo },
+    { label:"Listos para entregar", val:listos, color:C.verde },
+    { label:"Entregados", val:entregados, color:C.azulClaro },
+  ];
+
+  const cargasHoy = db.cargas.filter(c => c.fecha === h);
+  const recientes = [...db.eventos].reverse().slice(0, 6);
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Panel principal</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Resumen del día</div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginBottom:14 }}>
+        {kpis.map(k => (
+          <div key={k.label} style={{ ...s.card, borderTop:`3px solid ${k.color}`, margin:0 }}>
+            <div style={{ fontSize:32, fontFamily:"Georgia,serif", color:C.azul, lineHeight:1 }}>{k.val}</div>
+            <div style={{ fontSize:11, color:C.grisTexto, textTransform:"uppercase", letterSpacing:0.4, marginTop:4 }}>{k.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={s.card}>
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", letterSpacing:0.5, marginBottom:12 }}>♨️ Cargas de hoy</div>
+        {!cargasHoy.length
+          ? <div style={{ color:C.grisTexto, fontSize:13 }}>Sin cargas registradas hoy.</div>
+          : cargasHoy.map(c => (
+            <div key={c.ncarga} style={{ borderBottom:`1px solid ${C.grisClaro}`, paddingBottom:8, marginBottom:8 }}>
+              <div style={{ fontWeight:700, color:C.azul }}>{c.ncarga} — {c.equipo}</div>
+              <div style={{ fontSize:12, color:C.grisTexto }}>{c.horaIni} · {c.operaria}</div>
+              <div style={{ marginTop:4 }}>{badgeRes(c.resultado)}</div>
+            </div>
+          ))
+        }
+      </div>
+
+      <div style={s.card}>
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", letterSpacing:0.5, marginBottom:12 }}>🕐 Actividad reciente</div>
+        {!recientes.length
+          ? <div style={{ color:C.grisTexto, fontSize:13 }}>Sin actividad aún.</div>
+          : recientes.map((ev, i) => (
+            <div key={i} style={{ display:"flex", gap:10, paddingBottom:10, marginBottom:10, borderBottom:i<recientes.length-1?`1px solid ${C.grisClaro}`:"none" }}>
+              <div style={{ fontSize:18, marginTop:2 }}>{iconoEtapa(ev.accion)}</div>
+              <div>
+                <div style={{ fontWeight:600, color:C.azul, fontSize:13 }}>{ev.accion} <span style={{ color:C.grisTexto, fontWeight:400 }}>· {ev.lote}</span></div>
+                <div style={{ fontSize:11, color:C.grisTexto }}>{ev.fecha} {ev.hora} · {ev.operaria}</div>
+              </div>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// RECEPCIÓN
+// ══════════════════════════════════════════════
+// ══════════════════════════════════════════════
+// ETIQUETA IMPRIMIBLE
+// ══════════════════════════════════════════════
+function calcVencimiento(fechaStr, meses) {
+  const d = new Date(fechaStr + "T00:00:00");
+  d.setMonth(d.getMonth() + meses);
+  return d.toLocaleDateString("es-AR");
+}
+
+// Inyecta estilos de impresión en el <head> una sola vez
+function inyectarEstilosPrint() {
+  if (document.getElementById("traza-print-style")) return;
+  const style = document.createElement("style");
+  style.id = "traza-print-style";
+  style.textContent = `
+    @media print {
+      body > * { display: none !important; }
+      #traza-print-area { display: block !important; }
+    }
+    #traza-print-area { display: none; }
+  `;
+  document.head.appendChild(style);
+}
+
+function imprimirContenido(html) {
+  inyectarEstilosPrint();
+  let area = document.getElementById("traza-print-area");
+  if (!area) {
+    area = document.createElement("div");
+    area.id = "traza-print-area";
+    document.body.appendChild(area);
+  }
+  area.innerHTML = html;
+  window.print();
+}
+
+function imprimirEtiqueta(lote) {
+  const venc = calcVencimiento(lote.fecha, 6);
+  imprimirContenido(`
+    <div style="font-family:'Courier New',monospace; padding:12px; max-width:300px">
+      <div style="font-size:22pt; font-weight:bold; letter-spacing:3px; color:#00695C">${lote.id}</div>
+      <div style="font-size:13pt; font-weight:bold; margin:4px 0">${lote.set}</div>
+      <div style="font-size:9pt; color:#444">Servicio: <b>${lote.servicio}</b></div>
+      <div style="font-size:9pt; color:#444">Recepción: ${lote.fecha} ${lote.hora}</div>
+      <div style="font-size:9pt; color:#444">Operaria: ${lote.operaria}</div>
+      <div style="font-size:10pt; font-weight:bold; color:#c00; margin-top:4px">Venc. estimado: ${venc}</div>
+      <div style="font-size:7pt; color:#888; margin-top:6px; border-top:1px solid #ccc; padding-top:4px">Central de Esterilización · Sanatorio Bernal</div>
+    </div>
+  `);
+}
+
+function EtiquetaPreview({ lote }) {
+  const venc = calcVencimiento(lote.fecha, 6);
+  return (
+    <div style={{ fontFamily:"monospace", lineHeight:1.7, fontSize:13 }}>
+      <div style={{ fontSize:22, fontWeight:700, color:C.azul, letterSpacing:3 }}>{lote.id}</div>
+      <div style={{ fontWeight:700, fontSize:15, marginTop:2 }}>{lote.set}</div>
+      <div style={{ color:C.grisTexto }}>Servicio: <strong>{lote.servicio}</strong></div>
+      <div style={{ color:C.grisTexto }}>Recepción: {lote.fecha} {lote.hora}</div>
+      <div style={{ color:C.grisTexto }}>Operaria: {lote.operaria}</div>
+      <div style={{ color:C.rojo, fontWeight:700, marginTop:4 }}>Venc. estimado: {venc}</div>
+      <div style={{ fontSize:10, color:C.grisMedio, marginTop:4 }}>Central de Esterilización · Sanatorio Bernal</div>
+    </div>
+  );
+}
+
+function Recepcion({ db, setDB, usuario, toast, agregarEvento, servicios=[], equipos=[] }) {
+  const [f, setF] = useState({ fecha:hoy(), hora:ahora(), servicio:"", set:"", cantidad:1, estado:"bueno", obs:"" });
+  const [etiqueta, setEtiqueta] = useState(null);
+
+  function guardar() {
+    if (!f.servicio || !f.set) { toast("⚠️ Completá servicio y set"); return; }
+    const id = genID("CE", db.lotes);
+    const lote = { id, ...f, operaria:usuario.nombre, etapas:{ recepcion:true, lavado:false, empaque:false, esterilizacion:false, liberacion:false, entrega:false } };
+    setDB(d => ({ ...d, lotes:[...d.lotes, lote] }));
+    agregarEvento({ lote:id, accion:"Recepción", detalle:`Ingreso desde ${f.servicio} — ${f.set}`, fecha:f.fecha, hora:f.hora, operaria:usuario.nombre });
+    toast(`✅ Lote ${id} registrado`);
+    setEtiqueta(lote);
+    setF({ fecha:hoy(), hora:ahora(), servicio:"", set:"", cantidad:1, estado:"bueno", obs:"" });
+  }
+
+  const hoyLotes = db.lotes.filter(l => l.fecha === hoy());
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Recepción de material</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Registrá el ingreso de material sucio</div>
+
+      {etiqueta && (
+        <div style={{ ...s.card, border:`2px solid ${C.acento}`, marginBottom:14 }}>
+          <div style={{ fontSize:12, fontWeight:700, color:C.acento, marginBottom:8 }}>🏷 ETIQUETA GENERADA</div>
+          <EtiquetaPreview lote={etiqueta} />
+          <div style={{ display:"flex", gap:8, marginTop:10 }}>
+            <button style={{ ...s.btnAcento, width:"auto", marginTop:0, padding:"8px 16px", fontSize:13 }} onClick={() => imprimirEtiqueta(etiqueta)}>🖨 Imprimir</button>
+            <button style={{ ...s.btnOutline, fontSize:12 }} onClick={() => setEtiqueta(null)}>Cerrar</button>
+          </div>
+        </div>
+      )}
+
+      <div style={s.card}>
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:12 }}>📥 Nuevo ingreso</div>
+        <Campo label="Fecha"><Input type="date" value={f.fecha} onChange={e => setF({...f, fecha:e.target.value})} /></Campo>
+        <Campo label="Hora"><Input type="time" value={f.hora} onChange={e => setF({...f, hora:e.target.value})} /></Campo>
+        <Campo label="Servicio de origen">
+          <Select options={["", ...servicios]} value={f.servicio} onChange={e => setF({...f, servicio:e.target.value})} />
+        </Campo>
+        <Campo label="Set / Instrumental">
+          <select style={s.input} value={f.set} onChange={e => setF({...f, set:e.target.value})}>
+            <option value="">Seleccionar set...</option>
+            {db.sets.filter(s => s.activo).map(s => <option key={s.id} value={s.nombre}>{s.id} — {s.nombre}</option>)}
+          </select>
+        </Campo>
+        <Campo label="Cantidad"><Input type="number" min={1} value={f.cantidad} onChange={e => setF({...f, cantidad:e.target.value})} /></Campo>
+        <Campo label="Estado al ingreso">
+          <Select options={[{value:"bueno",label:"Bueno"},{value:"dañado",label:"Con daño visible"},{value:"incompleto",label:"Incompleto"}]} value={f.estado} onChange={e => setF({...f, estado:e.target.value})} />
+        </Campo>
+        <Campo label="Observaciones"><Textarea value={f.obs} onChange={e => setF({...f, obs:e.target.value})} placeholder="Particularidades, daños, faltantes..." /></Campo>
+        <button style={s.btnPrimario} onClick={guardar}>📥 Registrar recepción</button>
+      </div>
+
+      {hoyLotes.length > 0 && (
+        <div style={s.card}>
+          <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:12 }}>📋 Ingresos de hoy ({hoyLotes.length})</div>
+          {hoyLotes.map(l => (
+            <div key={l.id} style={{ borderBottom:`1px solid ${C.grisClaro}`, paddingBottom:10, marginBottom:10 }}>
+              <div style={{ fontWeight:700, fontFamily:"monospace", color:C.azul }}>{l.id}</div>
+              <div style={{ fontSize:13 }}>{l.set} · {l.servicio}</div>
+              <div style={{ fontSize:11, color:C.grisTexto }}>{l.hora} · {l.operaria}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// LAVADO (etapa simple)
+// ══════════════════════════════════════════════
+function EtapaSimple({ titulo, icono, etapa, db, setDB, usuario, toast, agregarEvento }) {
+  const pendientes = db.lotes.filter(l => l.etapas.recepcion && !l.etapas.lavado);
+  const [loteId, setLoteId] = useState("");
+  const [metodo, setMetodo] = useState("Manual");
+  const [resultado, setResultado] = useState("ok");
+  const [obs, setObs] = useState("");
+
+  function guardar() {
+    if (!loteId) { toast("⚠️ Seleccioná un lote"); return; }
+    setDB(d => ({ ...d, lotes: d.lotes.map(l => l.id===loteId ? { ...l, etapas:{...l.etapas, lavado:true}, lavado:{ metodo, resultado, obs } } : l) }));
+    agregarEvento({ lote:loteId, accion:"Lavado", detalle:`Método: ${metodo} · Resultado: ${resultado}`, fecha:hoy(), hora:ahora(), operaria:usuario.nombre });
+    toast(`✅ Lavado del lote ${loteId} registrado`);
+    setLoteId(""); setObs("");
+  }
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Lavado y descontaminación</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Registrá el proceso de lavado</div>
+      <div style={s.card}>
+        <Campo label={`Lote a lavar (${pendientes.length} pendiente${pendientes.length!==1?"s":""})`}>
+          <select style={s.input} value={loteId} onChange={e => setLoteId(e.target.value)}>
+            <option value="">Seleccionar lote recepcionado...</option>
+            {pendientes.map(l => (
+              <option key={l.id} value={l.id}>{l.id} — {l.set} · {l.servicio}</option>
+            ))}
+          </select>
+        </Campo>
+        {!pendientes.length && <Alerta tipo="info">ℹ️ No hay lotes pendientes de lavado.</Alerta>}
+        <Campo label="Método">
+          <Select options={["Manual","Lavadora termodesinfectadora","Ultrasonido","Manual + Ultrasonido"]} value={metodo} onChange={e => setMetodo(e.target.value)} />
+        </Campo>
+        <Campo label="Resultado control visual">
+          <Select options={[{value:"ok",label:"Aprobado — sin restos visibles"},{value:"reproceso",label:"Reproceso necesario"},{value:"descarte",label:"Descarte"}]} value={resultado} onChange={e => setResultado(e.target.value)} />
+        </Campo>
+        <Campo label="Observaciones"><Textarea value={obs} onChange={e => setObs(e.target.value)} /></Campo>
+        <button style={s.btnPrimario} onClick={guardar}>🚿 Registrar lavado</button>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// EMPAQUE
+// ══════════════════════════════════════════════
+function Empaque({ db, setDB, usuario, toast, agregarEvento }) {
+  const [f, setF] = useState({ lote:"", tipo:"Papel grado médico + film", indExt:"colocado", indInt:"colocado", integridad:"ok", obs:"" });
+
+  function guardar() {
+    if (!f.lote) { toast("⚠️ Seleccioná un lote"); return; }
+    setDB(d => ({ ...d, lotes: d.lotes.map(l => l.id===f.lote ? { ...l, etapas:{...l.etapas, empaque:true}, empaque:{...f} } : l) }));
+    agregarEvento({ lote:f.lote, accion:"Empaque", detalle:`Tipo: ${f.tipo}`, fecha:hoy(), hora:ahora(), operaria:usuario.nombre });
+    toast(`✅ Empaque del lote ${f.lote} registrado`);
+    setF({ lote:"", tipo:"Papel grado médico + film", indExt:"colocado", indInt:"colocado", integridad:"ok", obs:"" });
+  }
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Empaque</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Registrá el empaque antes de la esterilización</div>
+      <div style={s.card}>
+        <Campo label="Lotes lavados disponibles">
+          <select style={s.input} value={f.lote} onChange={e => setF({...f, lote:e.target.value})}>
+            <option value="">Seleccionar lote lavado...</option>
+            {db.lotes.filter(l => l.etapas.lavado && !l.etapas.empaque).map(l => (
+              <option key={l.id} value={l.id}>{l.id} — {l.set} · {l.servicio}</option>
+            ))}
+          </select>
+        </Campo>
+        {!db.lotes.filter(l => l.etapas.lavado && !l.etapas.empaque).length && <Alerta tipo="info">No hay lotes lavados pendientes de empaque.</Alerta>}
+        <Campo label="Tipo de empaque">
+          <Select options={["Papel grado médico + film","Contenedor rígido","Doble papel crepado","Papel + film autosellante"]} value={f.tipo} onChange={e => setF({...f, tipo:e.target.value})} />
+        </Campo>
+        <Campo label="Indicador químico externo">
+          <Select options={[{value:"colocado",label:"Colocado"},{value:"no",label:"No colocado"}]} value={f.indExt} onChange={e => setF({...f, indExt:e.target.value})} />
+        </Campo>
+        <Campo label="Indicador químico interno">
+          <Select options={[{value:"colocado",label:"Colocado"},{value:"no",label:"No colocado"}]} value={f.indInt} onChange={e => setF({...f, indInt:e.target.value})} />
+        </Campo>
+        <Campo label="Integridad del empaque">
+          <Select options={[{value:"ok",label:"Íntegro"},{value:"defecto",label:"Con defecto"}]} value={f.integridad} onChange={e => setF({...f, integridad:e.target.value})} />
+        </Campo>
+        <Campo label="Observaciones"><Textarea value={f.obs} onChange={e => setF({...f, obs:e.target.value})} /></Campo>
+        <button style={s.btnPrimario} onClick={guardar}>📦 Registrar empaque</button>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// ESTERILIZACIÓN
+// ══════════════════════════════════════════════
+function Esterilizacion({ db, setDB, usuario, toast, agregarEvento, equipos=[] }) {
+  const [f, setF] = useState({
+    ncarga:"", equipo:"", metodo:"vapor", fecha:hoy(), horaIni:ahora(), horaFin:"",
+    temp:"", presion:"", tiempo:"", indQuim:"viro", indBio:"pendiente",
+    bowie:"no_aplica", resultado:"ok", lotes:"", obs:""
+  });
+
+  function guardar() {
+    if (!f.ncarga || !f.equipo) { toast("⚠️ Completá N° de carga y equipo"); return; }
+    const carga = { ...f, operaria:usuario.nombre };
+    setDB(d => {
+      let lotes = d.lotes;
+      if (f.lotes) {
+        const ids = f.lotes.split(",").map(s => s.trim().toUpperCase());
+        lotes = d.lotes.map(l => ids.includes(l.id) ? { ...l, etapas:{...l.etapas, esterilizacion:true}, carga:f.ncarga } : l);
+      }
+      return { ...d, cargas:[...d.cargas, carga], lotes };
+    });
+    agregarEvento({ lote:"CARGA", accion:"Esterilización", detalle:`Carga ${f.ncarga} — ${f.equipo}`, fecha:f.fecha, hora:f.horaIni, operaria:usuario.nombre });
+    toast(`✅ Carga ${f.ncarga} registrada`);
+    setF({ ncarga:"", equipo:"", metodo:"vapor", fecha:hoy(), horaIni:ahora(), horaFin:"", temp:"", presion:"", tiempo:"", indQuim:"viro", indBio:"pendiente", bowie:"no_aplica", resultado:"ok", lotes:"", obs:"" });
+  }
+
+  const up = (k, v) => setF(prev => ({...prev, [k]:v}));
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Esterilización</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Registrá la carga del autoclave o estufa</div>
+      <div style={s.card}>
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:12 }}>Datos de la carga</div>
+        <Campo label="N° de carga"><Input value={f.ncarga} onChange={e => up("ncarga",e.target.value)} placeholder="Ej: C-001" /></Campo>
+        <Campo label="Equipo">
+          <select style={s.input} value={f.equipo} onChange={e => up("equipo",e.target.value)}>
+            <option value="">Seleccionar equipo...</option>
+            {equipos.map(eq => <option key={eq} value={eq}>{eq}</option>)}
+          </select>
+        </Campo>
+        <Campo label="Método">
+          <Select options={[{value:"vapor",label:"Vapor saturado (autoclave)"},{value:"calor_seco",label:"Calor seco (estufa)"}]} value={f.metodo} onChange={e => up("metodo",e.target.value)} />
+        </Campo>
+        <Campo label="Fecha"><Input type="date" value={f.fecha} onChange={e => up("fecha",e.target.value)} /></Campo>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
+          <Campo label="Hora inicio"><Input type="time" value={f.horaIni} onChange={e => up("horaIni",e.target.value)} /></Campo>
+          <Campo label="Hora fin"><Input type="time" value={f.horaFin} onChange={e => up("horaFin",e.target.value)} /></Campo>
+        </div>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:10 }}>
+          <Campo label="Temp. (°C)"><Input type="number" value={f.temp} onChange={e => up("temp",e.target.value)} placeholder="134" /></Campo>
+          <Campo label="Presión (bar)"><Input type="number" step="0.1" value={f.presion} onChange={e => up("presion",e.target.value)} placeholder="2.1" /></Campo>
+          <Campo label="Tiempo (min)"><Input type="number" value={f.tiempo} onChange={e => up("tiempo",e.target.value)} placeholder="18" /></Campo>
+        </div>
+
+        <div style={{ height:1, background:C.grisClaro, margin:"16px 0" }} />
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:12 }}>🧪 Controles</div>
+
+        <Campo label="Indicador químico interno">
+          <Select options={[{value:"viro",label:"Viró correctamente"},{value:"no_viro",label:"No viró"},{value:"no_colocado",label:"No colocado"}]} value={f.indQuim} onChange={e => up("indQuim",e.target.value)} />
+        </Campo>
+        <Campo label="Indicador biológico (BI)">
+          <Select options={[{value:"pendiente",label:"Pendiente de lectura"},{value:"negativo",label:"Negativo ✓"},{value:"positivo",label:"⚠ POSITIVO"},{value:"no_realizado",label:"No realizado en esta carga"}]} value={f.indBio} onChange={e => up("indBio",e.target.value)} />
+        </Campo>
+        <Campo label="Prueba Bowie-Dick (solo vapor)">
+          <Select options={[{value:"no_aplica",label:"No aplica / no realizado"},{value:"ok",label:"Satisfactoria"},{value:"fallo",label:"Fallo"}]} value={f.bowie} onChange={e => up("bowie",e.target.value)} />
+        </Campo>
+        <Campo label="Resultado del ciclo">
+          <Select options={[{value:"ok",label:"Aprobado"},{value:"rechazado",label:"Rechazado — no liberar"},{value:"pendiente_bio",label:"Pendiente lectura BI"}]} value={f.resultado} onChange={e => up("resultado",e.target.value)} />
+        </Campo>
+        <Campo label="Lotes incluidos (IDs separados por coma)">
+          <Input value={f.lotes} onChange={e => up("lotes",e.target.value)} placeholder="CE-20250625-001, CE-20250625-002" />
+        </Campo>
+        <Campo label="Observaciones"><Textarea value={f.obs} onChange={e => up("obs",e.target.value)} /></Campo>
+        <button style={s.btnPrimario} onClick={guardar}>♨️ Registrar carga</button>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// LIBERACIÓN
+// ══════════════════════════════════════════════
+function Liberacion({ db, setDB, usuario, toast, agregarEvento }) {
+  const [f, setF] = useState({ lote:"", carga:"", vencimiento:"", integridad:"ok", firma:"", obs:"" });
+
+  function guardar() {
+    const id = f.lote.trim().toUpperCase();
+    if (!id) { toast("⚠️ Ingresá el ID del lote"); return; }
+    const lote = db.lotes.find(l => l.id === id);
+    if (!lote) { toast("❌ Lote no encontrado"); return; }
+    setDB(d => ({ ...d, lotes: d.lotes.map(l => l.id===id ? { ...l, etapas:{...l.etapas, liberacion:true}, liberacion:{...f} } : l) }));
+    agregarEvento({ lote:id, accion:"Liberación", detalle:`Liberado por ${f.firma || usuario.nombre}`, fecha:hoy(), hora:ahora(), operaria:usuario.nombre });
+    toast(`✅ Lote ${id} liberado`);
+    setF({ lote:"", carga:"", vencimiento:"", integridad:"ok", firma:"", obs:"" });
+  }
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Liberación</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Aprobá la salida del material estéril</div>
+      <div style={s.card}>
+        <Alerta tipo="warn">⚠️ Solo liberá lotes con indicador biológico confirmado como negativo.</Alerta>
+        <Campo label="ID de lote"><Input value={f.lote} onChange={e => setF({...f, lote:e.target.value})} placeholder="CE-YYYYMMDD-001" /></Campo>
+        <Campo label="N° de carga"><Input value={f.carga} onChange={e => setF({...f, carga:e.target.value})} placeholder="C-001" /></Campo>
+        <Campo label="Fecha de vencimiento"><Input type="date" value={f.vencimiento} onChange={e => setF({...f, vencimiento:e.target.value})} /></Campo>
+        <Campo label="Integridad del empaque">
+          <Select options={[{value:"ok",label:"Íntegra"},{value:"comprometida",label:"Comprometida — no liberar"}]} value={f.integridad} onChange={e => setF({...f, integridad:e.target.value})} />
+        </Campo>
+        <Campo label="Responsable de liberación"><Input value={f.firma} onChange={e => setF({...f, firma:e.target.value})} placeholder="Nombre completo" /></Campo>
+        <Campo label="Observaciones"><Textarea value={f.obs} onChange={e => setF({...f, obs:e.target.value})} /></Campo>
+        <button style={s.btnAcento} onClick={guardar}>✅ Confirmar liberación</button>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// ENTREGA
+// ══════════════════════════════════════════════
+function Entrega({ db, setDB, usuario, toast, agregarEvento, servicios=[] }) {
+  const [f, setF] = useState({ lote:"", servicio:"", recibe:"", hora:ahora(), integridad:"ok", obs:"" });
+
+  function guardar() {
+    if (!f.lote || !f.servicio) { toast("⚠️ Seleccioná lote y servicio"); return; }
+    setDB(d => ({ ...d, lotes: d.lotes.map(l => l.id===f.lote ? { ...l, etapas:{...l.etapas, entrega:true}, entrega:{...f} } : l) }));
+    agregarEvento({ lote:f.lote, accion:"Entrega", detalle:`Entregado a ${f.servicio} — recibe: ${f.recibe}`, fecha:hoy(), hora:f.hora, operaria:usuario.nombre });
+    toast(`✅ Lote ${f.lote} entregado a ${f.servicio}`);
+    setF({ lote:"", servicio:"", recibe:"", hora:ahora(), integridad:"ok", obs:"" });
+  }
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Entrega</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Registrá la salida del material estéril</div>
+      <div style={s.card}>
+        <Campo label="Lotes listos para entregar">
+          <select style={s.input} value={f.lote} onChange={e => setF({...f, lote:e.target.value})}>
+            <option value="">Seleccionar lote liberado...</option>
+            {db.lotes.filter(l => l.etapas.liberacion && !l.etapas.entrega).map(l => (
+              <option key={l.id} value={l.id}>{l.id} — {l.set} · {l.servicio}</option>
+            ))}
+          </select>
+        </Campo>
+        {!db.lotes.filter(l => l.etapas.liberacion && !l.etapas.entrega).length && <Alerta tipo="info">No hay lotes liberados disponibles para entregar.</Alerta>}
+        <Campo label="Servicio destino">
+          <Select options={["", ...servicios]} value={f.servicio} onChange={e => setF({...f, servicio:e.target.value})} />
+        </Campo>
+        <Campo label="Recibe (nombre)"><Input value={f.recibe} onChange={e => setF({...f, recibe:e.target.value})} placeholder="Nombre de quien recibe" /></Campo>
+        <Campo label="Hora"><Input type="time" value={f.hora} onChange={e => setF({...f, hora:e.target.value})} /></Campo>
+        <Campo label="Integridad al entregar">
+          <Select options={[{value:"ok",label:"Íntegra"},{value:"observada",label:"Con observación"}]} value={f.integridad} onChange={e => setF({...f, integridad:e.target.value})} />
+        </Campo>
+        <Campo label="Observaciones"><Textarea value={f.obs} onChange={e => setF({...f, obs:e.target.value})} /></Campo>
+        <button style={s.btnPrimario} onClick={guardar}>🚚 Registrar entrega</button>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// RECEPCIÓN EO
+// ══════════════════════════════════════════════
+function RecepcionEO({ db, setDB, usuario, toast, agregarEvento, servicios=[] }) {
+  const [f, setF] = useState({ proveedor:"", fecha:hoy(), material:"", cantidad:1, loteProv:"", vencimiento:"", embalaje:"si", certificado:"si", destino:"", obs:"" });
+
+  function guardar() {
+    if (!f.proveedor || !f.material) { toast("⚠️ Completá proveedor y material"); return; }
+    const id = genID("EO", db.eoRegistros);
+    const reg = { id, ...f, operaria:usuario.nombre };
+    setDB(d => ({ ...d, eoRegistros:[...d.eoRegistros, reg] }));
+    agregarEvento({ lote:id, accion:"Recepción EO", detalle:`${f.material} de ${f.proveedor}`, fecha:f.fecha, hora:ahora(), operaria:usuario.nombre });
+    toast(`✅ Recepción EO ${id} registrada`);
+    setF({ proveedor:"", fecha:hoy(), material:"", cantidad:1, loteProv:"", vencimiento:"", embalaje:"si", certificado:"si", destino:"", obs:"" });
+  }
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Recepción EO</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Material que llega ya estéril del proveedor</div>
+      <div style={s.card}>
+        <Alerta tipo="info">ℹ️ Este material no pasa por el ciclo interno. Solo se registra su recepción y destino.</Alerta>
+        <Campo label="Proveedor"><Input value={f.proveedor} onChange={e => setF({...f, proveedor:e.target.value})} /></Campo>
+        <Campo label="Fecha"><Input type="date" value={f.fecha} onChange={e => setF({...f, fecha:e.target.value})} /></Campo>
+        <Campo label="Material"><Input value={f.material} onChange={e => setF({...f, material:e.target.value})} placeholder="Ej: Tubuladuras de anestesia" /></Campo>
+        <Campo label="Cantidad"><Input type="number" min={1} value={f.cantidad} onChange={e => setF({...f, cantidad:e.target.value})} /></Campo>
+        <Campo label="Lote del proveedor"><Input value={f.loteProv} onChange={e => setF({...f, loteProv:e.target.value})} /></Campo>
+        <Campo label="Fecha de vencimiento"><Input type="date" value={f.vencimiento} onChange={e => setF({...f, vencimiento:e.target.value})} /></Campo>
+        <Campo label="Embalaje íntegro">
+          <Select options={[{value:"si",label:"Sí"},{value:"no",label:"No — rechazado"}]} value={f.embalaje} onChange={e => setF({...f, embalaje:e.target.value})} />
+        </Campo>
+        <Campo label="Certificado de esterilización">
+          <Select options={[{value:"si",label:"Recibido"},{value:"no",label:"Ausente"}]} value={f.certificado} onChange={e => setF({...f, certificado:e.target.value})} />
+        </Campo>
+        <Campo label="Destino">
+          <Select options={["", ...servicios, "Stock CE"]} value={f.destino} onChange={e => setF({...f, destino:e.target.value})} />
+        </Campo>
+        <Campo label="Observaciones"><Textarea value={f.obs} onChange={e => setF({...f, obs:e.target.value})} /></Campo>
+        <button style={s.btnPrimario} onClick={guardar}>📫 Registrar recepción EO</button>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// TRAZABILIDAD
+// ══════════════════════════════════════════════
+function Trazabilidad({ db }) {
+  const [busq, setBusq] = useState("");
+  const [resultado, setResultado] = useState(null);
+  const [todos, setTodos] = useState(false);
+
+  function buscar() {
+    const id = busq.trim().toUpperCase();
+    if (!id) return;
+    const lote = db.lotes.find(l => l.id === id);
+    const eo = db.eoRegistros.find(r => r.id === id);
+    setResultado({ lote, eo, id });
+    setTodos(false);
+  }
+
+  const etapasOrden = ["recepcion","lavado","empaque","esterilizacion","liberacion","entrega"];
+  const etapaLabel = { recepcion:"📥 Recepción", lavado:"🚿 Lavado", empaque:"📦 Empaque", esterilizacion:"♨️ Esteril.", liberacion:"✅ Liberación", entrega:"🚚 Entrega" };
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Trazabilidad</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Historial completo por lote</div>
+
+      <div style={s.card}>
+        <div style={{ display:"flex", gap:8 }}>
+          <Input value={busq} onChange={e => setBusq(e.target.value)} placeholder="ID de lote (CE-... o EO-...)" onKeyDown={e => e.key==="Enter" && buscar()} style={{ ...s.input, flex:1 }} />
+          <button onClick={buscar} style={{ ...s.btnOutline, whiteSpace:"nowrap" }}>🔍 Buscar</button>
+        </div>
+        <button onClick={() => { setTodos(true); setResultado(null); }} style={{ ...s.btnOutline, marginTop:10, width:"100%", fontSize:12 }}>Ver todos los lotes</button>
+      </div>
+
+      {resultado && !resultado.lote && !resultado.eo && (
+        <Alerta tipo="warn">⚠️ No se encontró ningún lote con ID <strong>{resultado.id}</strong>.</Alerta>
+      )}
+
+      {resultado?.eo && (
+        <div style={s.card}>
+          <div style={{ fontWeight:700, color:C.acento, marginBottom:8 }}>📫 {resultado.eo.id} — Material EO</div>
+          {[["Material",resultado.eo.material],["Proveedor",resultado.eo.proveedor],["Fecha",resultado.eo.fecha],["Lote proveedor",resultado.eo.loteProv||"–"],["Vencimiento",resultado.eo.vencimiento||"–"],["Embalaje",resultado.eo.embalaje==="si"?"✅ Íntegro":"❌ No íntegro"],["Certificado",resultado.eo.certificado==="si"?"✅ Recibido":"⚠️ Ausente"],["Destino",resultado.eo.destino],["Operaria",resultado.eo.operaria]].map(([k,v]) => (
+            <div key={k} style={{ display:"flex", gap:8, paddingBottom:6, marginBottom:6, borderBottom:`1px solid ${C.grisClaro}` }}>
+              <span style={{ fontSize:12, color:C.grisTexto, minWidth:100, fontWeight:600 }}>{k}</span>
+              <span style={{ fontSize:13 }}>{v}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {resultado?.lote && (() => {
+        const l = resultado.lote;
+        const eventos = db.eventos.filter(e => e.lote === l.id);
+        return (
+          <>
+            <Alerta tipo="ok">✅ {l.id} — {l.set} · {l.servicio}</Alerta>
+            <div style={s.card}>
+              <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:10 }}>Progreso del ciclo</div>
+              <div style={{ display:"flex", flexWrap:"wrap", gap:6 }}>
+                {etapasOrden.map(e => (
+                  <span key={e} style={{ padding:"4px 10px", borderRadius:20, fontSize:11, fontWeight:700, background: l.etapas[e] ? "#D1FAE5" : C.grisClaro, color: l.etapas[e] ? "#065F46" : C.grisMedio }}>
+                    {etapaLabel[e]} {l.etapas[e] ? "✓" : ""}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div style={s.card}>
+              <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:10 }}>Datos del lote</div>
+              {[["Set",l.set],["Servicio origen",l.servicio],["Recepción",`${l.fecha} ${l.hora}`],["Estado ingreso",l.estado],["Carga autoclave",l.carga||"Sin asignar"],["Operaria ingreso",l.operaria]].map(([k,v]) => (
+                <div key={k} style={{ display:"flex", gap:8, paddingBottom:6, marginBottom:6, borderBottom:`1px solid ${C.grisClaro}` }}>
+                  <span style={{ fontSize:12, color:C.grisTexto, minWidth:110, fontWeight:600 }}>{k}</span>
+                  <span style={{ fontSize:13 }}>{v}</span>
+                </div>
+              ))}
+            </div>
+            {eventos.length > 0 && (
+              <div style={s.card}>
+                <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:10 }}>📅 Historial</div>
+                {eventos.map((ev, i) => (
+                  <div key={i} style={{ display:"flex", gap:10, paddingBottom:10, marginBottom:10, borderBottom:i<eventos.length-1?`1px solid ${C.grisClaro}`:"none" }}>
+                    <div style={{ fontSize:18 }}>{iconoEtapa(ev.accion)}</div>
+                    <div>
+                      <div style={{ fontWeight:600, color:C.azul, fontSize:13 }}>{ev.accion}</div>
+                      <div style={{ fontSize:11, color:C.grisTexto }}>{ev.fecha} {ev.hora} · {ev.detalle}</div>
+                      <div style={{ fontSize:11, color:C.azulClaro }}>Operaria: {ev.operaria}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        );
+      })()}
+
+      {todos && (
+        <div style={s.card}>
+          <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:12 }}>Todos los lotes ({db.lotes.length + db.eoRegistros.length})</div>
+          {!db.lotes.length && !db.eoRegistros.length && <div style={{ color:C.grisTexto, fontSize:13 }}>Sin lotes registrados aún.</div>}
+          {[...db.lotes].reverse().map(l => {
+            const prog = etapasOrden.filter(e => l.etapas[e]).length;
+            return (
+              <div key={l.id} onClick={() => { setBusq(l.id); setResultado({ lote:l, id:l.id }); setTodos(false); }} style={{ cursor:"pointer", borderBottom:`1px solid ${C.grisClaro}`, paddingBottom:10, marginBottom:10 }}>
+                <div style={{ fontWeight:700, fontFamily:"monospace", color:C.azul }}>{l.id}</div>
+                <div style={{ fontSize:13 }}>{l.set} · {l.servicio}</div>
+                <div style={{ fontSize:11, color:C.grisTexto, marginTop:2 }}>{l.fecha} · {l.operaria}</div>
+                <div style={{ marginTop:4 }}>{badgeProgreso(prog)}</div>
+              </div>
+            );
+          })}
+          {[...db.eoRegistros].reverse().map(r => (
+            <div key={r.id} style={{ borderBottom:`1px solid ${C.grisClaro}`, paddingBottom:10, marginBottom:10 }}>
+              <div style={{ fontWeight:700, fontFamily:"monospace", color:C.acento }}>{r.id}</div>
+              <div style={{ fontSize:13 }}>{r.material} · {r.proveedor}</div>
+              <div style={{ fontSize:11, color:C.grisTexto }}>{r.fecha} · {r.operaria}</div>
+              <Badge color="teal">EO Estéril</Badge>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// HISTORIAL CARGAS
+// ══════════════════════════════════════════════
+function HistorialCargas({ db }) {
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Cargas de autoclave</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Historial completo</div>
+      <div style={s.card}>
+        {!db.cargas.length
+          ? <div style={{ color:C.grisTexto, fontSize:13 }}>Sin cargas registradas aún.</div>
+          : [...db.cargas].reverse().map(c => (
+            <div key={c.ncarga} style={{ borderBottom:`1px solid ${C.grisClaro}`, paddingBottom:12, marginBottom:12 }}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
+                <div style={{ fontWeight:700, color:C.azul }}>{c.ncarga}</div>
+                {badgeRes(c.resultado)}
+              </div>
+              <div style={{ fontSize:13, marginTop:2 }}>{c.equipo}</div>
+              <div style={{ fontSize:12, color:C.grisTexto }}>{c.fecha} · {c.horaIni}–{c.horaFin||"–"} · {c.temp}°C · {c.tiempo} min</div>
+              <div style={{ fontSize:12, color:C.grisTexto }}>BI: <strong>{c.indBio}</strong> · Operaria: {c.operaria}</div>
+              {c.lotes && <div style={{ fontSize:11, color:C.azulClaro, marginTop:2 }}>Lotes: {c.lotes}</div>}
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════
+// ADMIN
+// ══════════════════════════════════════════════
+function Admin({ db, setDB, usuario, toast, serviciosDefault=[], equiposDefault=[] }) {
+  const [nu, setNU] = useState({ nombre:"", rol:"operaria", pass:"" });
+  const [ns, setNS] = useState({ nombre:"", categoria:"Cirugía general", metodo:"Vapor", descripcion:"", fotos:[], contenido:[] });
+  const [fichaAbierta, setFichaAbierta] = useState(null); // id del set con ficha abierta
+  const [nuevaFoto, setNuevaFoto] = useState("");
+  const [nuevoItem, setNuevoItem] = useState("");
+
+  function agregarUsuario() {
+    if (!nu.nombre || !nu.pass) { toast("\u26a0\ufe0f Complet\xe1 nombre y contrase\xf1a"); return; }
+    const id = "u" + String(db.usuarios.length + 1).padStart(3,"0");
+    setDB(d => ({ ...d, usuarios:[...d.usuarios, { id, ...nu, activo:true }] }));
+    toast("\u2705 Usuario " + nu.nombre + " agregado");
+    setNU({ nombre:"", rol:"operaria", pass:"" });
+  }
+
+  function toggleUsuario(id) {
+    if (id === usuario.id) return;
+    setDB(d => ({ ...d, usuarios: d.usuarios.map(u => u.id===id ? { ...u, activo:!u.activo } : u) }));
+  }
+
+  function agregarSet() {
+    if (!ns.nombre) { toast("\u26a0\ufe0f El nombre del set es obligatorio"); return; }
+    const id = "SET-" + String(db.sets.length + 1).padStart(3,"0");
+    setDB(d => ({ ...d, sets:[...d.sets, { id, ...ns, fotos:[], contenido:[], activo:true }] }));
+    toast("\u2705 Set " + id + " agregado");
+    setNS({ nombre:"", categoria:"Cirugía general", metodo:"Vapor", descripcion:"", fotos:[], contenido:[] });
+  }
+
+  function actualizarSet(id, campo, valor) {
+    setDB(d => ({ ...d, sets: d.sets.map(s => s.id===id ? { ...s, [campo]:valor } : s) }));
+  }
+
+  function agregarFoto(setId) {
+    const url = nuevaFoto.trim();
+    if (!url) return;
+    const set = db.sets.find(s => s.id===setId);
+    const fotos = [...(set.fotos||[]), url];
+    actualizarSet(setId, "fotos", fotos);
+    setNuevaFoto("");
+  }
+
+  function eliminarFoto(setId, idx) {
+    const set = db.sets.find(s => s.id===setId);
+    actualizarSet(setId, "fotos", (set.fotos||[]).filter((_,i) => i!==idx));
+  }
+
+  function agregarItemContenido(setId) {
+    const item = nuevoItem.trim();
+    if (!item) return;
+    const set = db.sets.find(s => s.id===setId);
+    actualizarSet(setId, "contenido", [...(set.contenido||[]), { item, cant:1 }]);
+    setNuevoItem("");
+  }
+
+  function eliminarItem(setId, idx) {
+    const set = db.sets.find(s => s.id===setId);
+    actualizarSet(setId, "contenido", (set.contenido||[]).filter((_,i) => i!==idx));
+  }
+
+  function actualizarCantItem(setId, idx, cant) {
+    const set = db.sets.find(s => s.id===setId);
+    const contenido = (set.contenido||[]).map((c,i) => i===idx ? { ...c, cant } : c);
+    actualizarSet(setId, "contenido", contenido);
+  }
+
+  function imprimirFicha(set) {
+    const itemsHtml = (set.contenido||[]).map((c,i) =>
+      `<tr><td style="padding:5px 8px">${i+1}</td><td style="padding:5px 8px">${c.item}</td><td style="padding:5px 8px;text-align:center">${c.cant}</td><td style="padding:5px 8px;width:60px">&nbsp;</td></tr>`
+    ).join("");
+    const fotosHtml = (set.fotos||[]).map(url =>
+      `<img src="${url}" style="max-width:180px;max-height:130px;margin:4px;border-radius:4px;border:1px solid #ccc" onerror="this.style.display='none'" />`
+    ).join("");
+    imprimirContenido(`
+      <div style="font-family:Arial,sans-serif;font-size:11pt;color:#1C2B36;padding:8px">
+        <h2 style="font-size:15pt;color:#00695C;margin:0 0 2px">${set.id} — ${set.nombre}</h2>
+        <div style="font-size:9pt;color:#777;margin-bottom:12px">${set.categoria} · Método: ${set.metodo}</div>
+        ${set.descripcion ? `<p style="font-size:10pt;color:#546E7A;margin-bottom:12px">${set.descripcion}</p>` : ""}
+        <table style="width:100%;border-collapse:collapse;margin-top:8px">
+          <thead><tr style="background:#00695C;color:white">
+            <th style="padding:6px 8px;text-align:left">#</th>
+            <th style="padding:6px 8px;text-align:left">Instrumental / Elemento</th>
+            <th style="padding:6px 8px;text-align:center">Cant.</th>
+            <th style="padding:6px 8px">✓ Verificado</th>
+          </tr></thead>
+          <tbody>${itemsHtml || '<tr><td colspan="4" style="padding:8px;color:#aaa">Sin contenido detallado</td></tr>'}</tbody>
+        </table>
+        ${fotosHtml ? `<div style="margin-top:14px"><b>Imágenes de referencia:</b><br>${fotosHtml}</div>` : ""}
+        <div style="margin-top:16px;font-size:8pt;color:#999;border-top:1px solid #ccc;padding-top:6px">
+          Central de Esterilización · Sanatorio Bernal · Impreso: ${new Date().toLocaleDateString("es-AR")}
+        </div>
+      </div>
+    `);
+  }
+
+  const setActual = fichaAbierta ? db.sets.find(s => s.id===fichaAbierta) : null;
+
+  return (
+    <div>
+      <div style={{ fontFamily:"Georgia,serif", fontSize:20, color:C.azul, marginBottom:2 }}>Administración</div>
+      <div style={{ fontSize:12, color:C.grisTexto, marginBottom:16 }}>Usuarios, sets y fichas</div>
+
+      {/* MODAL FICHA DE SET */}
+      {setActual && (
+        <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.5)", zIndex:300, overflowY:"auto", padding:16 }}>
+          <div style={{ background:C.blanco, borderRadius:12, padding:20, maxWidth:600, margin:"0 auto", position:"relative" }}>
+            <button onClick={() => { setFichaAbierta(null); setNuevaFoto(""); setNuevoItem(""); }}
+              style={{ position:"absolute", top:14, right:14, background:"none", border:"none", fontSize:22, cursor:"pointer", color:C.grisTexto }}>✕</button>
+            <div style={{ fontFamily:"Georgia,serif", fontSize:18, color:C.azul, marginBottom:2 }}>{setActual.id}</div>
+            <div style={{ fontWeight:700, fontSize:15, marginBottom:4 }}>{setActual.nombre}</div>
+            <div style={{ fontSize:12, color:C.grisTexto, marginBottom:14 }}>{setActual.categoria} · {setActual.metodo}</div>
+
+            {/* Descripción */}
+            <Campo label="Descripción general">
+              <Textarea value={setActual.descripcion||""} onChange={e => actualizarSet(setActual.id,"descripcion",e.target.value)} placeholder="Descripción del set, indicaciones, notas..." />
+            </Campo>
+
+            {/* Contenido / instrumental */}
+            <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", margin:"14px 0 8px" }}>📋 Contenido del set</div>
+            {(setActual.contenido||[]).map((c, i) => (
+              <div key={i} style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6, background:C.fondo, borderRadius:6, padding:"6px 10px" }}>
+                <span style={{ flex:1, fontSize:13 }}>{c.item}</span>
+                <input type="number" min={1} value={c.cant}
+                  onChange={e => actualizarCantItem(setActual.id, i, e.target.value)}
+                  style={{ ...s.input, width:52, padding:"4px 6px", textAlign:"center" }} />
+                <span style={{ fontSize:11, color:C.grisTexto }}>uds</span>
+                <button onClick={() => eliminarItem(setActual.id, i)}
+                  style={{ background:"none", border:"none", color:C.rojo, cursor:"pointer", fontSize:16, lineHeight:1 }}>✕</button>
+              </div>
+            ))}
+            <div style={{ display:"flex", gap:8, marginTop:6 }}>
+              <Input value={nuevoItem} onChange={e => setNuevoItem(e.target.value)}
+                placeholder="Ej: Tijera Mayo recta" onKeyDown={e => e.key==="Enter" && agregarItemContenido(setActual.id)} />
+              <button onClick={() => agregarItemContenido(setActual.id)}
+                style={{ ...s.btnAcento, width:"auto", marginTop:0, padding:"8px 14px", whiteSpace:"nowrap" }}>+ Agregar</button>
+            </div>
+
+            {/* Fotos */}
+            <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", margin:"14px 0 8px" }}>📷 Fotos de referencia</div>
+            <Alerta tipo="info">Subí la foto a Google Drive (compartir → "cualquier persona con el enlace") o Imgur y pegá la URL directa de la imagen.</Alerta>
+            {(setActual.fotos||[]).map((url, i) => (
+              <div key={i} style={{ marginBottom:8 }}>
+                <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:4 }}>
+                  <span style={{ fontSize:11, color:C.azulClaro, wordBreak:"break-all", flex:1 }}>{url}</span>
+                  <button onClick={() => eliminarFoto(setActual.id, i)}
+                    style={{ background:"none", border:"none", color:C.rojo, cursor:"pointer", fontSize:16 }}>✕</button>
+                </div>
+                <img src={url} alt={"Foto "+i} style={{ maxWidth:"100%", maxHeight:180, borderRadius:7, border:`1px solid ${C.grisClaro}` }}
+                  onError={e => { e.target.style.display="none"; }} />
+              </div>
+            ))}
+            <div style={{ display:"flex", gap:8, marginTop:6 }}>
+              <Input value={nuevaFoto} onChange={e => setNuevaFoto(e.target.value)} placeholder="https://..." />
+              <button onClick={() => agregarFoto(setActual.id)}
+                style={{ ...s.btnPrimario, width:"auto", marginTop:0, padding:"8px 14px", whiteSpace:"nowrap" }}>+ URL</button>
+            </div>
+
+            <div style={{ height:1, background:C.grisClaro, margin:"18px 0" }} />
+            <button style={s.btnPrimario} onClick={() => imprimirFicha(setActual)}>🖨 Imprimir ficha del set</button>
+          </div>
+        </div>
+      )}
+
+      {/* USUARIOS */}
+      <div style={s.card}>
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:12 }}>👤 Nuevo usuario</div>
+        <Campo label="Nombre completo"><Input value={nu.nombre} onChange={e => setNU({...nu, nombre:e.target.value})} /></Campo>
+        <Campo label="Rol">
+          <Select options={[{value:"operaria",label:"Operaria CE"},{value:"jefa",label:"Jefa CE"},{value:"farmaceutica",label:"Farmacéutica"},{value:"admin",label:"Admin"}]} value={nu.rol} onChange={e => setNU({...nu, rol:e.target.value})} />
+        </Campo>
+        <Campo label="Contraseña"><Input type="text" value={nu.pass} onChange={e => setNU({...nu, pass:e.target.value})} /></Campo>
+        <button style={s.btnPrimario} onClick={agregarUsuario}>+ Agregar usuario</button>
+        <div style={{ height:1, background:C.grisClaro, margin:"16px 0" }} />
+        {db.usuarios.map(u => (
+          <div key={u.id} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", paddingBottom:8, marginBottom:8, borderBottom:`1px solid ${C.grisClaro}` }}>
+            <div>
+              <div style={{ fontWeight:600 }}>{u.nombre}</div>
+              <div style={{ fontSize:11, color:C.grisTexto }}>{u.rol}</div>
+            </div>
+            <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+              <Badge color={u.activo?"verde":"rojo"}>{u.activo?"Activo":"Inactivo"}</Badge>
+              {u.id !== usuario.id && <button onClick={() => toggleUsuario(u.id)} style={{ ...s.btnOutline, padding:"4px 10px", fontSize:11 }}>{u.activo?"Desactivar":"Activar"}</button>}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* CONFIGURACIÓN */}
+      <div style={s.card}>
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:12 }}>⚙️ Configuración del sistema</div>
+        <div style={{ fontSize:12, color:C.grisTexto, marginBottom:12 }}>Editá los servicios y equipos disponibles en los formularios.</div>
+
+        <Campo label="Nombre de la institución">
+          <Input value={db.config?.institucion||""} onChange={e => setDB(d => ({ ...d, config:{...d.config, institucion:e.target.value} }))} placeholder="Ej: Sanatorio Bernal" />
+        </Campo>
+
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, margin:"14px 0 8px" }}>🏥 Servicios</div>
+        {(db.config?.servicios||serviciosDefault).map((sv,i) => (
+          <div key={i} style={{ display:"flex", gap:8, marginBottom:6, alignItems:"center" }}>
+            <Input value={sv} onChange={e => {
+              const arr = [...(db.config?.servicios||serviciosDefault)];
+              arr[i] = e.target.value;
+              setDB(d => ({ ...d, config:{...d.config, servicios:arr} }));
+            }} />
+            <button onClick={() => {
+              const arr = (db.config?.servicios||serviciosDefault).filter((_,j) => j!==i);
+              setDB(d => ({ ...d, config:{...d.config, servicios:arr} }));
+            }} style={{ background:"none", border:"none", color:C.rojo, cursor:"pointer", fontSize:18, flexShrink:0 }}>✕</button>
+          </div>
+        ))}
+        <button onClick={() => setDB(d => ({ ...d, config:{...d.config, servicios:[...(d.config?.servicios||serviciosDefault), ""]} }))}
+          style={{ ...s.btnOutline, fontSize:12, padding:"6px 12px", marginTop:4 }}>+ Agregar servicio</button>
+
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, margin:"14px 0 8px" }}>♨️ Equipos de esterilización</div>
+        {(db.config?.equipos||equiposDefault).map((eq,i) => (
+          <div key={i} style={{ display:"flex", gap:8, marginBottom:6, alignItems:"center" }}>
+            <Input value={eq} onChange={e => {
+              const arr = [...(db.config?.equipos||equiposDefault)];
+              arr[i] = e.target.value;
+              setDB(d => ({ ...d, config:{...d.config, equipos:arr} }));
+            }} />
+            <button onClick={() => {
+              const arr = (db.config?.equipos||equiposDefault).filter((_,j) => j!==i);
+              setDB(d => ({ ...d, config:{...d.config, equipos:arr} }));
+            }} style={{ background:"none", border:"none", color:C.rojo, cursor:"pointer", fontSize:18, flexShrink:0 }}>✕</button>
+          </div>
+        ))}
+        <button onClick={() => setDB(d => ({ ...d, config:{...d.config, equipos:[...(d.config?.equipos||equiposDefault), ""]} }))}
+          style={{ ...s.btnOutline, fontSize:12, padding:"6px 12px", marginTop:4 }}>+ Agregar equipo</button>
+
+        <div style={{ height:1, background:C.grisClaro, margin:"16px 0" }} />
+        <button onClick={() => {
+          if (confirm("¿Borrar TODOS los registros? Usuarios y sets se conservan.")) {
+            setDB(d => ({ ...d, lotes:[], eventos:[], cargas:[], eoRegistros:[] }));
+          }
+        }} style={{ background:"#FEE2E2", color:C.rojo, border:"none", borderRadius:7, padding:"8px 14px", fontSize:12, fontWeight:600, cursor:"pointer" }}>
+          🗑 Borrar registros operativos
+        </button>
+      </div>
+
+      {/* SETS */}
+      <div style={s.card}>
+        <div style={{ fontSize:12, fontWeight:700, color:C.azul, textTransform:"uppercase", marginBottom:12 }}>🗂 Nuevo set</div>
+        <Campo label="Nombre del set"><Input value={ns.nombre} onChange={e => setNS({...ns, nombre:e.target.value})} placeholder="Ej: Set de cirugía mayor" /></Campo>
+        <Campo label="Categoría">
+          <Select options={["Cirugía general","Cirugía laparoscópica","Obstetricia y ginecología","Traumatología","Neonatología","UTI / UCO","Endoscopía","Instrumental suelto","Otro"]} value={ns.categoria} onChange={e => setNS({...ns, categoria:e.target.value})} />
+        </Campo>
+        <Campo label="Método habitual">
+          <Select options={["Vapor","Calor seco","EO (tercerizado)"]} value={ns.metodo} onChange={e => setNS({...ns, metodo:e.target.value})} />
+        </Campo>
+        <Campo label="Descripción breve"><Textarea value={ns.descripcion} onChange={e => setNS({...ns, descripcion:e.target.value})} placeholder="Descripción general del set..." /></Campo>
+        <button style={s.btnAcento} onClick={agregarSet}>+ Agregar set</button>
+        <div style={{ height:1, background:C.grisClaro, margin:"16px 0" }} />
+        <div style={{ fontSize:12, color:C.grisTexto, marginBottom:10 }}>Tocá "Ver ficha" para agregar contenido detallado y fotos.</div>
+        {db.sets.map(set => (
+          <div key={set.id} style={{ paddingBottom:10, marginBottom:10, borderBottom:`1px solid ${C.grisClaro}` }}>
+            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
+              <div>
+                <div style={{ fontWeight:700, fontFamily:"monospace", color:C.azul }}>{set.id} — {set.nombre}</div>
+                <div style={{ fontSize:11, color:C.grisTexto }}>{set.categoria} · {set.metodo}</div>
+                {(set.contenido||[]).length > 0 && <div style={{ fontSize:11, color:C.acento, marginTop:2 }}>{set.contenido.length} ítems · {(set.fotos||[]).length} foto(s)</div>}
+              </div>
+              <button onClick={() => { setFichaAbierta(set.id); setNuevaFoto(""); setNuevoItem(""); }}
+                style={{ ...s.btnOutline, padding:"5px 12px", fontSize:12, whiteSpace:"nowrap", marginLeft:8 }}>📋 Ver ficha</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── HELPERS ──
+function iconoEtapa(a) {
+  return { "Recepción":"📥","Lavado":"🚿","Empaque":"📦","Esterilización":"♨️","Liberación":"✅","Entrega":"🚚","Login":"🔑","Recepción EO":"📫","sistema":"🔑" }[a] || "•";
+}
+
+function badgeRes(v) {
+  const m = { ok:["verde","Aprobado"], rechazado:["rojo","Rechazado"], pendiente_bio:["amarillo","Pend. BI"] };
+  const [color, label] = m[v] || ["gris", v||"–"];
+  return <Badge color={color}>{label}</Badge>;
+}
+
+function badgeProgreso(n) {
+  if (n===6) return <Badge color="verde">Completo</Badge>;
+  if (n>=4) return <Badge color="azul">Avanzado</Badge>;
+  if (n>=2) return <Badge color="amarillo">En proceso</Badge>;
+  return <Badge color="gris">Iniciado</Badge>;
+}
+
+
+// ── MONTAR APP ──
+const root = ReactDOM.createRoot(document.getElementById("traza-app"));
+root.render(<TrazaCE />);
+</script>
+
+</body>
+</html>
